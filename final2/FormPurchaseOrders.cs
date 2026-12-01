@@ -14,6 +14,7 @@ namespace test1
 
         private void FormPurchaseOrders_Load(object sender, EventArgs e)
         {
+            InitCart();
             LoadSuppliersDropdown();
             LoadPurchaseOrders();
         }
@@ -179,119 +180,49 @@ namespace test1
             {
                 if (decimal.TryParse(drv["CostPrice"].ToString(), out decimal cost))
                 {
-                    nudUnitCost.Value = cost;
+                    nudUnitCost.Value = Math.Min(nudUnitCost.Maximum, Math.Max(nudUnitCost.Minimum, cost));
                 }
+            }
+        }
+
+        private string GenerateUniquePONumber(SqlConnection conn, SqlTransaction trans)
+        {
+            string basePrefix = "PO-" + DateTime.Now.ToString("yyMMdd-HHmmss");
+            int suffix = 1;
+            while (true)
+            {
+                string candidate = suffix == 1 ? basePrefix : $"{basePrefix}-{suffix}";
+                using (SqlCommand cmd = new SqlCommand("SELECT COUNT(*) FROM PurchaseOrders WHERE PONumber = @PONumber", conn, trans))
+                {
+                    cmd.Parameters.AddWithValue("@PONumber", candidate);
+                    if ((int)cmd.ExecuteScalar() == 0)
+                        return candidate;
+                }
+                suffix++;
             }
         }
 
         // 1. CREATE PURCHASE ORDER (Status = 'Ordered' -> Stock does NOT increase yet!)
         private void btnCreatePO_Click(object sender, EventArgs e)
         {
-            if (cmbSupplier.SelectedIndex == -1 || cmbItem.SelectedIndex == -1)
+            if (cartTable.Rows.Count == 0)
             {
-                MessageBox.Show("Please select both a Supplier and an AC Model to order!", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Your cart is empty. Add at least one AC model.", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            DataRowView drv = cmbItem.SelectedItem as DataRowView;
-            if (drv == null)
+            int totalItems = cartTable.Rows.Count;
+            decimal grandTotal = GetCartTotal();
+            var createdPOs = new System.Collections.Generic.List<string>();
+
+            // Group cart items by SupplierID so one cart can include items from one or multiple suppliers
+            var supplierGroups = new System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<DataRow>>();
+            foreach (DataRow row in cartTable.Rows)
             {
-                MessageBox.Show("Please select an AC Model to order!", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            int supplierId = Convert.ToInt32(cmbSupplier.SelectedValue);
-            int itemId = Convert.ToInt32(drv["ItemID"]);
-            int catalogId = Convert.ToInt32(drv["CatalogID"]);
-            int qty = (int)nudQuantity.Value;
-            decimal unitCost = nudUnitCost.Value;
-            decimal totalCost = qty * unitCost;
-            string poNumber = "PO-" + DateTime.Now.ToString("yyyyMMdd-HHmm");
-
-            // If the selected item came from SupplierCatalog only (no Inventory row yet),
-            // ItemID will be -1. We auto-create an Inventory row at 0 stock so the FK is satisfied.
-            // Stock will be added when Goods Receipt is confirmed.
-            if (itemId == -1)
-            {
-                try
-                {
-                    using (SqlConnection connCheck = DatabaseHelper.GetConnection())
-                    {
-                        connCheck.Open();
-                        // Get catalog info for this entry
-                        string getCat = @"SELECT cat.Brand, cat.ModelName, cat.UnitType, cat.Horsepower, cat.InverterStatus, cat.WholesaleCost
-                                          FROM SupplierCatalog cat
-                                          WHERE cat.CatalogID = @CatalogID";
-                        using (SqlCommand cmdCat = new SqlCommand(getCat, connCheck))
-                        {
-                            cmdCat.Parameters.AddWithValue("@CatalogID", catalogId);
-                            using (SqlDataReader r = cmdCat.ExecuteReader())
-                            {
-                                if (r.Read())
-                                {
-                                    string brand = r["Brand"].ToString();
-                                    string model = r["ModelName"].ToString();
-                                    string utype = r["UnitType"].ToString();
-                                    string hp    = r["Horsepower"].ToString();
-                                    string inv   = r["InverterStatus"].ToString();
-                                    decimal cost = r["WholesaleCost"] == DBNull.Value ? 0m : Convert.ToDecimal(r["WholesaleCost"]);
-
-                                    r.Close();
-
-                                    string brandCode = brand.Length >= 3 ? brand.Substring(0, 3).ToUpper() : brand.ToUpper();
-                                    string hpClean = hp.Replace(" ", "").Replace("HP", "").Replace(".", "");
-                                    string autoSerial = $"{brandCode}-{hpClean}-{new Random().Next(1000, 9999)}";
-
-                                    // Insert a new Inventory row with 0 stock
-                                    string insertInv = @"
-    INSERT INTO Inventory
-    (
-        Brand,
-        Model,
-        UnitType,
-        Horsepower,
-        InverterStatus,
-        SerialNumber,
-        StockQty,
-        CostPrice,
-        CashPrice,
-        InstallmentPrice
-    )
-    OUTPUT INSERTED.ItemID
-    VALUES
-    (
-        @Brand,
-        @Model,
-        @UnitType,
-        @HP,
-        @Inv,
-        @Serial,
-        0,
-        @Cost,
-        @Cost,
-        @Cost
-    )";
-                                    using (SqlCommand cmdInv = new SqlCommand(insertInv, connCheck))
-                                    {
-                                        cmdInv.Parameters.AddWithValue("@Brand", brand);
-                                        cmdInv.Parameters.AddWithValue("@Model", model);
-                                        cmdInv.Parameters.AddWithValue("@UnitType", utype);
-                                        cmdInv.Parameters.AddWithValue("@HP", hp);
-                                        cmdInv.Parameters.AddWithValue("@Inv", inv);
-                                        cmdInv.Parameters.AddWithValue("@Serial", autoSerial);
-                                        cmdInv.Parameters.AddWithValue("@Cost", cost);
-                                        itemId = (int)cmdInv.ExecuteScalar();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Failed to create inventory entry for new catalog item: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
+                int supId = Convert.ToInt32(row["SupplierID"]);
+                if (!supplierGroups.ContainsKey(supId))
+                    supplierGroups[supId] = new System.Collections.Generic.List<DataRow>();
+                supplierGroups[supId].Add(row);
             }
 
             try
@@ -303,55 +234,77 @@ namespace test1
                     {
                         try
                         {
-                            // Insert PO Header
                             string insertPO = @"INSERT INTO PurchaseOrders (PONumber, SupplierID, OrderDate, ExpectedDelivery, TotalAmount, Status, Notes, CreatedBy)
-                                                OUTPUT INSERTED.POID
-                                                VALUES (@PONumber, @SupplierID, GETDATE(), @ExpectedDelivery, @TotalAmount, 'Ordered', @Notes, @CreatedBy)";
+                                        OUTPUT INSERTED.POID
+                                        VALUES (@PONumber, @SupplierID, GETDATE(), @ExpectedDelivery, @TotalAmount, 'Ordered', @Notes, @CreatedBy)";
 
-                            int poId;
-                            using (SqlCommand cmdPO = new SqlCommand(insertPO, conn, trans))
+                            string insertItem = @"INSERT INTO PurchaseOrderItems (POID, ItemID, QuantityOrdered, QuantityReceived, UnitCost)
+                                          VALUES (@POID, @ItemID, @Qty, 0, @UnitCost)";
+
+                            foreach (var group in supplierGroups)
                             {
-                                cmdPO.Parameters.AddWithValue("@PONumber", poNumber);
-                                cmdPO.Parameters.AddWithValue("@SupplierID", supplierId);
-                                cmdPO.Parameters.AddWithValue("@ExpectedDelivery", dtpExpectedDelivery.Value.Date);
-                                cmdPO.Parameters.AddWithValue("@TotalAmount", totalCost);
-                                cmdPO.Parameters.AddWithValue("@Notes", string.IsNullOrWhiteSpace(txtNotes.Text) ? (object)DBNull.Value : txtNotes.Text.Trim());
-                                cmdPO.Parameters.AddWithValue("@CreatedBy", UserSession.FullName ?? "Admin");
-                                poId = (int)cmdPO.ExecuteScalar();
-                            }
+                                int supplierId = group.Key;
+                                var rows = group.Value;
 
-                            // Insert PO Item
-                            string insertItem = @"INSERT INTO PurchaseOrderItems
-                      (POID, ItemID, QuantityOrdered, QuantityReceived, UnitCost)
-                      VALUES (@POID, @ItemID, @Qty, 0, @UnitCost)";
+                                decimal supplierTotal = 0m;
+                                foreach (DataRow row in rows)
+                                {
+                                    supplierTotal += Convert.ToInt32(row["Qty"]) * Convert.ToDecimal(row["UnitCost"]);
+                                }
 
-                            using (SqlCommand cmdItem = new SqlCommand(insertItem, conn, trans))
-                            {
-                                cmdItem.Parameters.AddWithValue("@POID", poId);
-                                cmdItem.Parameters.AddWithValue("@ItemID", itemId);
-                                cmdItem.Parameters.AddWithValue("@Qty", qty);
-                                cmdItem.Parameters.AddWithValue("@UnitCost", unitCost);
+                                string poNumber = GenerateUniquePONumber(conn, trans);
+                                int poId;
+                                using (SqlCommand cmdPO = new SqlCommand(insertPO, conn, trans))
+                                {
+                                    cmdPO.Parameters.AddWithValue("@PONumber", poNumber);
+                                    cmdPO.Parameters.AddWithValue("@SupplierID", supplierId);
+                                    cmdPO.Parameters.AddWithValue("@ExpectedDelivery", dtpExpectedDelivery.Value.Date);
+                                    cmdPO.Parameters.AddWithValue("@TotalAmount", supplierTotal);
+                                    cmdPO.Parameters.AddWithValue("@Notes", string.IsNullOrWhiteSpace(txtNotes.Text) ? (object)DBNull.Value : txtNotes.Text.Trim());
+                                    cmdPO.Parameters.AddWithValue("@CreatedBy", UserSession.FullName ?? "Admin");
+                                    poId = (int)cmdPO.ExecuteScalar();
+                                }
 
-                                cmdItem.ExecuteNonQuery();
+                                // Insert one PO item per cart row for this supplier
+                                foreach (DataRow row in rows)
+                                {
+                                    int itemId = Convert.ToInt32(row["ItemID"]);
+                                    if (itemId == -1)
+                                        itemId = EnsureInventoryItem(conn, trans, Convert.ToInt32(row["CatalogID"]));
+
+                                    using (SqlCommand cmdItem = new SqlCommand(insertItem, conn, trans))
+                                    {
+                                        cmdItem.Parameters.AddWithValue("@POID", poId);
+                                        cmdItem.Parameters.AddWithValue("@ItemID", itemId);
+                                        cmdItem.Parameters.AddWithValue("@Qty", Convert.ToInt32(row["Qty"]));
+                                        cmdItem.Parameters.AddWithValue("@UnitCost", Convert.ToDecimal(row["UnitCost"]));
+                                        cmdItem.ExecuteNonQuery();
+                                    }
+                                }
+
+                                createdPOs.Add(poNumber);
                             }
 
                             trans.Commit();
-
-                            MessageBox.Show(
-                                $"Purchase Order {poNumber} successfully placed!\n\nSupplier: {cmbSupplier.Text}\nTotal: ₱{totalCost:N2}\n\nNotice: Physical inventory stock has NOT increased yet.\nStock will increase when you click 'Confirm Delivery / Goods Receipt' once the supplier arrives.",
-                                "PO Placed (SAP MM Integration)", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                            txtNotes.Clear();
-                            LoadPurchaseOrders();
-                            LoadItemsBySupplier(supplierId);
                         }
-                        catch (Exception exInner)
+                        catch
                         {
                             trans.Rollback();
-                            throw exInner;
+                            throw;
                         }
                     }
                 }
+
+                MessageBox.Show(
+                    $"Purchase Order(s) {string.Join(", ", createdPOs)} successfully placed!\n\nItems: {totalItems}\nTotal: ₱{grandTotal:N2}\n\nNotice: Physical inventory stock has NOT increased yet.\nStock will increase when you click 'Confirm Delivery / Goods Receipt' once the supplier arrives.",
+                    "PO Placed (SAP MM Integration)", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                cartTable.Clear();
+                txtNotes.Clear();
+                RefreshCartState();
+                LoadPurchaseOrders();
+                if (cmbSupplier.SelectedValue != null && int.TryParse(cmbSupplier.SelectedValue.ToString(), out int currentSupId))
+                    LoadItemsBySupplier(currentSupId);
             }
             catch (Exception ex)
             {
@@ -380,13 +333,13 @@ namespace test1
                 }
 
                 // Business Rule: Can only receive if Supplier marked it as Dispatched
-                if (!status.StartsWith("Dispatched", StringComparison.OrdinalIgnoreCase))
-                {
-                    MessageBox.Show(
-                        $"Cannot receive this shipment yet!\n\nCurrent Status: '{status}'\n\nThe supplier must first dispatch the order from their B2B Supplier Portal before COLLAINE RAC can confirm delivery arrival and receive goods into stock.",
-                        "Shipment Not Dispatched", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
+                //if (!status.StartsWith("Dispatched", StringComparison.OrdinalIgnoreCase))
+                //{
+                //    MessageBox.Show(
+                //        $"Cannot receive this shipment yet!\n\nCurrent Status: '{status}'\n\nThe supplier must first dispatch the order from their B2B Supplier Portal before COLLAINE RAC can confirm delivery arrival and receive goods into stock.",
+                //        "Shipment Not Dispatched", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                //    return;
+                //}
 
                 DialogResult result = MessageBox.Show(
                     $"Confirm goods receipt for PO #{poId}?\n\nThis will increment the physical warehouse stock quantity in Inventory.",
@@ -401,29 +354,33 @@ namespace test1
                     {
                         try
                         {
-                            // 1. Get PO Item details
+                            // 1. Get all PO Item details
                             string getItemQuery = "SELECT ItemID, QuantityOrdered FROM PurchaseOrderItems WHERE POID = @POID";
-                            int itemId = 0, qty = 0;
+                            var poItems = new System.Collections.Generic.List<(int ItemId, int Qty)>();
                             using (SqlCommand cmdGet = new SqlCommand(getItemQuery, conn, trans))
                             {
                                 cmdGet.Parameters.AddWithValue("@POID", poId);
                                 using (SqlDataReader r = cmdGet.ExecuteReader())
                                 {
-                                    if (r.Read())
+                                    while (r.Read())
                                     {
-                                        itemId = Convert.ToInt32(r["ItemID"]);
-                                        qty = Convert.ToInt32(r["QuantityOrdered"]);
+                                        poItems.Add((Convert.ToInt32(r["ItemID"]), Convert.ToInt32(r["QuantityOrdered"])));
                                     }
                                 }
                             }
 
-                            // 2. INCREMENT PHYSICAL STOCK IN INVENTORY
+                            // 2. INCREMENT PHYSICAL STOCK IN INVENTORY FOR EVERY ITEM IN THE PO
+                            int totalQtyReceived = 0;
                             string updateStock = "UPDATE Inventory SET StockQty = StockQty + @Qty WHERE ItemID = @ItemID";
-                            using (SqlCommand cmdStock = new SqlCommand(updateStock, conn, trans))
+                            foreach (var poItem in poItems)
                             {
-                                cmdStock.Parameters.AddWithValue("@Qty", qty);
-                                cmdStock.Parameters.AddWithValue("@ItemID", itemId);
-                                cmdStock.ExecuteNonQuery();
+                                using (SqlCommand cmdStock = new SqlCommand(updateStock, conn, trans))
+                                {
+                                    cmdStock.Parameters.AddWithValue("@Qty", poItem.Qty);
+                                    cmdStock.Parameters.AddWithValue("@ItemID", poItem.ItemId);
+                                    cmdStock.ExecuteNonQuery();
+                                }
+                                totalQtyReceived += poItem.Qty;
                             }
 
                             // 3. Update PO Item received count
@@ -445,7 +402,7 @@ namespace test1
                             trans.Commit();
 
                             MessageBox.Show(
-                                $"Goods Receipt Confirmed!\n\nAdded +{qty} units to Inventory Stock.\nPO Status updated to 'Received'.",
+                                $"Goods Receipt Confirmed!\n\nAdded +{totalQtyReceived} units across {poItems.Count} item(s) to Inventory Stock.\nPO Status updated to 'Received'.",
                                 "Goods Receipt Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                             LoadPurchaseOrders();
@@ -462,6 +419,224 @@ namespace test1
             {
                 MessageBox.Show("Goods receipt failed: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+        private DataTable cartTable = new DataTable();
+        private static readonly Random rng = new Random();
+
+        private void InitCart()
+        {
+            cartTable.Columns.Add("SupplierID", typeof(int));
+            cartTable.Columns.Add("Supplier", typeof(string));
+            cartTable.Columns.Add("CatalogID", typeof(int));
+            cartTable.Columns.Add("ItemID", typeof(int));
+            cartTable.Columns.Add("Unit", typeof(string));
+            cartTable.Columns.Add("Qty", typeof(int));
+            cartTable.Columns.Add("UnitCost", typeof(decimal));
+            cartTable.Columns.Add("Total", typeof(decimal), "Qty * UnitCost");
+
+            RefreshCartState();
+        }
+
+        private decimal GetCartTotal()
+        {
+            object sum = cartTable.Compute("SUM(Total)", "");
+            return sum == DBNull.Value ? 0m : Convert.ToDecimal(sum);
+        }
+
+        private void RefreshCartState()
+        {
+            btnViewCart.Text = $"View Cart ({cartTable.Rows.Count})";
+            // Lock the supplier dropdown while the cart has items; unlock once cleared (after Create PO or removing all items)
+            cmbSupplier.Enabled = cartTable.Rows.Count == 0;
+            btnCreatePO.Enabled = cartTable.Rows.Count > 0;
+        }
+
+
+        // Creates the Inventory row (0 stock) for a catalog model that has none yet.
+        // Runs inside the PO transaction, so it is rolled back if the PO fails.
+        private int EnsureInventoryItem(SqlConnection conn, SqlTransaction trans, int catalogId)
+        {
+            string brand, model, utype, hp, inverter;
+            decimal cost;
+
+            string getCat = @"SELECT Brand, ModelName, UnitType, Horsepower, InverterStatus, WholesaleCost
+                      FROM SupplierCatalog WHERE CatalogID = @CatalogID";
+            using (SqlCommand cmdCat = new SqlCommand(getCat, conn, trans))
+            {
+                cmdCat.Parameters.AddWithValue("@CatalogID", catalogId);
+                using (SqlDataReader r = cmdCat.ExecuteReader())
+                {
+                    if (!r.Read()) throw new Exception("Catalog item #" + catalogId + " was not found.");
+                    brand = r["Brand"].ToString();
+                    model = r["ModelName"].ToString();
+                    utype = r["UnitType"].ToString();
+                    hp = r["Horsepower"].ToString();
+                    inverter = r["InverterStatus"].ToString();
+                    cost = r["WholesaleCost"] == DBNull.Value ? 0m : Convert.ToDecimal(r["WholesaleCost"]);
+                }
+            }
+
+            string brandCode = brand.Length >= 3 ? brand.Substring(0, 3).ToUpper() : brand.ToUpper();
+            string hpClean = hp.Replace(" ", "").Replace("HP", "").Replace(".", "");
+            string autoSerial = $"{brandCode}-{hpClean}-{rng.Next(1000, 9999)}";
+
+            string insertInv = @"INSERT INTO Inventory
+                         (Brand, Model, UnitType, Horsepower, InverterStatus, SerialNumber, StockQty, CostPrice, CashPrice, InstallmentPrice)
+                         OUTPUT INSERTED.ItemID
+                         VALUES (@Brand, @Model, @UnitType, @HP, @Inv, @Serial, 0, @Cost, @Cost, @Cost)";
+            using (SqlCommand cmdInv = new SqlCommand(insertInv, conn, trans))
+            {
+                cmdInv.Parameters.AddWithValue("@Brand", brand);
+                cmdInv.Parameters.AddWithValue("@Model", model);
+                cmdInv.Parameters.AddWithValue("@UnitType", utype);
+                cmdInv.Parameters.AddWithValue("@HP", hp);
+                cmdInv.Parameters.AddWithValue("@Inv", inverter);
+                cmdInv.Parameters.AddWithValue("@Serial", autoSerial);
+                cmdInv.Parameters.AddWithValue("@Cost", cost);
+                return (int)cmdInv.ExecuteScalar();
+            }
+        }
+        private void btnAddToCart_Click(object sender, EventArgs e)
+        {
+            DataRowView drv = cmbItem.SelectedItem as DataRowView;
+            if (cmbSupplier.SelectedIndex == -1 || drv == null ||
+                cmbSupplier.SelectedValue == null || !int.TryParse(cmbSupplier.SelectedValue.ToString(), out int supplierId))
+            {
+                MessageBox.Show("Please select both a Supplier and an AC Model.", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            int qty = (int)nudQuantity.Value;
+            decimal cost = nudUnitCost.Value;
+            if (qty <= 0)
+            {
+                MessageBox.Show("Quantity must be at least 1.", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            int catalogId = Convert.ToInt32(drv["CatalogID"]);
+            int itemId = Convert.ToInt32(drv["ItemID"]);   // -1 if not in Inventory yet
+
+            // Same supplier + model already in the cart: add to its quantity
+            DataRow[] existing = cartTable.Select($"SupplierID = {supplierId} AND CatalogID = {catalogId}");
+            if (existing.Length > 0)
+            {
+                existing[0]["Qty"] = (int)existing[0]["Qty"] + qty;
+                existing[0]["UnitCost"] = cost;
+            }
+            else
+            {
+                cartTable.Rows.Add(supplierId, cmbSupplier.Text, catalogId, itemId, drv["DisplayName"].ToString(), qty, cost);
+            }
+
+            nudQuantity.Value = 1;
+            RefreshCartState();
+        }
+
+        private void btnViewCart_Click(object sender, EventArgs e)
+        {
+            if (cartTable.Rows.Count == 0)
+            {
+                MessageBox.Show("Your cart is empty.", "Cart", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using (Form f = new Form())
+            {
+                f.Text = "Purchase Cart";
+                f.StartPosition = FormStartPosition.CenterParent;
+                f.ClientSize = new System.Drawing.Size(720, 360);
+                f.FormBorderStyle = FormBorderStyle.FixedDialog;
+                f.MaximizeBox = false;
+                f.MinimizeBox = false;
+
+                DataGridView grid = new DataGridView();
+                grid.Dock = DockStyle.Fill;
+                grid.ReadOnly = true;
+                grid.AllowUserToAddRows = false;
+                grid.MultiSelect = false;
+                grid.RowHeadersVisible = false;
+                grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+                grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+                grid.BackgroundColor = System.Drawing.Color.White;
+
+                Panel bottom = new Panel();
+                bottom.Dock = DockStyle.Bottom;
+                bottom.Height = 50;
+
+                Label lblTotal = new Label();
+                lblTotal.AutoSize = true;
+                lblTotal.Left = 12;
+                lblTotal.Top = 16;
+                lblTotal.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Bold);
+
+                Button btnRemove = new Button();
+                btnRemove.Text = "Remove Selected";
+                btnRemove.Width = 130;
+                btnRemove.Top = 10;
+                btnRemove.Left = 470;
+                
+
+                Button btnClose = new Button();
+                btnClose.Text = "Close";
+                btnClose.Width = 90;
+                btnClose.Top = 10;
+                btnClose.Left = 612;
+                
+                btnClose.DialogResult = DialogResult.OK;
+
+                Action updateTotal = () => lblTotal.Text = "Cart Total: ₱" + GetCartTotal().ToString("N2");
+                updateTotal();
+
+                btnRemove.Click += (s, ev) =>
+                {
+                    if (grid.CurrentRow == null) return;
+                    DataRow row = ((DataRowView)grid.CurrentRow.DataBoundItem).Row;
+                    cartTable.Rows.Remove(row);
+                    updateTotal();
+                    if (cartTable.Rows.Count == 0) f.Close();
+                };
+
+                bottom.Controls.Add(lblTotal);
+                bottom.Controls.Add(btnRemove);
+                bottom.Controls.Add(btnClose);
+
+                // Add controls to the form BEFORE setting DataSource so BindingContext exists and columns auto-generate
+                f.Controls.Add(grid);
+                f.Controls.Add(bottom);
+                f.CancelButton = btnClose;
+
+                grid.DataSource = cartTable;
+                if (grid.Columns.Contains("SupplierID")) grid.Columns["SupplierID"].Visible = false;
+                if (grid.Columns.Contains("CatalogID")) grid.Columns["CatalogID"].Visible = false;
+                if (grid.Columns.Contains("ItemID")) grid.Columns["ItemID"].Visible = false;
+                if (grid.Columns.Contains("Unit")) grid.Columns["Unit"].HeaderText = "AC Unit";
+                if (grid.Columns.Contains("UnitCost"))
+                {
+                    grid.Columns["UnitCost"].HeaderText = "Unit Cost";
+                    grid.Columns["UnitCost"].DefaultCellStyle.Format = "₱#,##0.00";
+                }
+                if (grid.Columns.Contains("Total"))
+                    grid.Columns["Total"].DefaultCellStyle.Format = "₱#,##0.00";
+
+                f.ShowDialog(this);
+            }
+
+            RefreshCartState();
+        }
+
+        private void cmbSupplier_DropDown(object sender, EventArgs e)
+        {
+            if (cartTable.Rows.Count > 0)
+            {
+                // Prevents the dropdown list from opening while the cart has items
+                BeginInvoke(new Action(() => cmbSupplier.DroppedDown = false));
+            }
+        }
+
+        private void btnExcel_Click(object sender, EventArgs e)
+        {
+            ExcelExportHelper.ExportDataGridView(this, dgvPOs, "PurchaseOrders", "Purchase Orders");
         }
     }
 }

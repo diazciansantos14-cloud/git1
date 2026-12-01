@@ -160,6 +160,21 @@ namespace test1
                         DataTable dt = new DataTable();
                         da.Fill(dt);
                         dgvContractsList.DataSource = dt;
+
+                        if (selectedContractId > 0)
+                        {
+                            foreach (DataGridViewRow row in dgvContractsList.Rows)
+                            {
+                                if (row.Cells["colContractID"].Value != null &&
+                                    Convert.ToInt32(row.Cells["colContractID"].Value) == selectedContractId)
+                                {
+                                    dgvContractsList.ClearSelection();
+                                    row.Selected = true;
+                                    dgvContractsList.CurrentCell = row.Cells[0];
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -182,18 +197,21 @@ namespace test1
 
                 currentTotalAmount = Convert.ToDecimal(row.Cells["colTotalAmount"].Value);
                 currentRemainingBalance = Convert.ToDecimal(row.Cells["colBalanceLeft"].Value);
-
-                decimal totalPaid = currentTotalAmount - currentRemainingBalance;
-
-                lblTotalDisplay.Text = "₱" + currentTotalAmount.ToString("N2");
-                lblPaidDisplay.Text = "₱" + totalPaid.ToString("N2");
-                lblBalanceDisplay.Text = "₱" + currentRemainingBalance.ToString("N2");
+                UpdateAccountSummaryLabels();
 
                 LoadInstallmentSchedule(selectedContractId);
             }
             catch
             {
             }
+        }
+
+        private void UpdateAccountSummaryLabels()
+        {
+            decimal totalPaid = currentTotalAmount - currentRemainingBalance;
+            lblTotalDisplay.Text = "₱" + currentTotalAmount.ToString("N2");
+            lblPaidDisplay.Text = "₱" + totalPaid.ToString("N2");
+            lblBalanceDisplay.Text = "₱" + currentRemainingBalance.ToString("N2");
         }
 
         private void LoadInstallmentSchedule(int contractId)
@@ -216,20 +234,29 @@ namespace test1
                         da.Fill(dt);
                         dgvInstallmentSchedule.DataSource = dt;
 
-                        // Default next payment amount and grid selection to the first unpaid month
+                        // Recalculate remaining balance and default next payment amount from the schedule
                         decimal nextDue = 0m;
+                        decimal totalRemaining = 0m;
                         int firstUnpaidIndex = -1;
                         for (int i = 0; i < dt.Rows.Count; i++)
                         {
+                            decimal due = Convert.ToDecimal(dt.Rows[i]["AmountDue"]);
+                            decimal paid = Convert.ToDecimal(dt.Rows[i]["AmountPaid"]);
+                            decimal rowRemaining = Math.Max(0m, due - paid);
+                            totalRemaining += rowRemaining;
+
                             string st = dt.Rows[i]["Status"].ToString();
-                            if (!st.Equals("PAID", StringComparison.OrdinalIgnoreCase))
+                            if (firstUnpaidIndex == -1 && !st.Equals("PAID", StringComparison.OrdinalIgnoreCase))
                             {
-                                decimal due = Convert.ToDecimal(dt.Rows[i]["AmountDue"]);
-                                decimal paid = Convert.ToDecimal(dt.Rows[i]["AmountPaid"]);
-                                nextDue = due - paid;
+                                nextDue = rowRemaining;
                                 firstUnpaidIndex = i;
-                                break;
                             }
+                        }
+
+                        if (dt.Rows.Count > 0)
+                        {
+                            currentRemainingBalance = totalRemaining;
+                            UpdateAccountSummaryLabels();
                         }
 
                         if (firstUnpaidIndex >= 0 && firstUnpaidIndex < dgvInstallmentSchedule.Rows.Count)
@@ -239,7 +266,7 @@ namespace test1
                             dgvInstallmentSchedule.CurrentCell = dgvInstallmentSchedule.Rows[firstUnpaidIndex].Cells[0];
                         }
 
-                        nudPaymentAmount.Value = Math.Min(nudPaymentAmount.Maximum, Math.Max(0m, nextDue));
+                        nudPaymentAmount.Value = Math.Min(nudPaymentAmount.Maximum, Math.Max(nudPaymentAmount.Minimum, nextDue));
                     }
                 }
             }
@@ -550,36 +577,19 @@ namespace test1
         {
             if (selectedContractId <= 0)
             {
-                MessageBox.Show("Please select a contract to print statement of account.", "Notice", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Please select a contract to export statement of account.", "Notice", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            string receiptText = string.Format(
-                "====================================================\n" +
-                "       COLLAINE REFRIGERATION & AIRCONDITIONING    \n" +
-                "              Sales * Parts * Service * Install     \n" +
-                "====================================================\n" +
-                "Statement of Account / Installment Ledger\n\n" +
-                "Contract ID : #{0}\n" +
-                "Customer    : {1}\n" +
-                "Unit Model  : {2}\n" +
-                "Total Amount: ₱{3:N2}\n" +
-                "Balance Left: ₱{4:N2}\n" +
-                "Issued Date : {5:MMMM dd, yyyy HH:mm}\n" +
-                "Cashier/User: {6}\n" +
-                "====================================================\n" +
-                "         Thank you for choosing COLLAINE RAC!       \n" +
-                "====================================================",
+            PdfReceiptHelper.ExportStatementOfAccountPdf(
+                this,
                 selectedContractId,
                 lblCustNameDisplay.Text,
                 lblUnitDisplay.Text,
                 currentTotalAmount,
                 currentRemainingBalance,
-                DateTime.Now,
-                UserSession.FullName ?? "Engr. Nicdao (Admin)"
-            );
-
-            MessageBox.Show(receiptText, "Official Statement of Account", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                UserSession.FullName ?? "Engr. Nicdao (Admin)",
+                dgvInstallmentSchedule);
         }
 
         private void btnSearch_Click(object sender, EventArgs e)

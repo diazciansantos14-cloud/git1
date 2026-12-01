@@ -20,6 +20,8 @@ namespace test1
             this.pnlTop = new System.Windows.Forms.Panel();
             this.lblTitle = new System.Windows.Forms.Label();
             this.grpCreatePO = new System.Windows.Forms.GroupBox();
+            this.btnViewCart = new System.Windows.Forms.Button();
+            this.btnAddToCart = new System.Windows.Forms.Button();
             this.btnCreatePO = new System.Windows.Forms.Button();
             this.txtNotes = new System.Windows.Forms.TextBox();
             this.lblNotes = new System.Windows.Forms.Label();
@@ -46,6 +48,7 @@ namespace test1
             this.colStatus = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.colReceived = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.pnlPOActions = new System.Windows.Forms.Panel();
+            this.btnExcel = new System.Windows.Forms.Button();
             this.btnReceiveGoods = new System.Windows.Forms.Button();
             this.pnlTop.SuspendLayout();
             this.grpCreatePO.SuspendLayout();
@@ -81,6 +84,8 @@ namespace test1
             this.grpCreatePO.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
             | System.Windows.Forms.AnchorStyles.Left)));
             this.grpCreatePO.BackColor = System.Drawing.Color.White;
+            this.grpCreatePO.Controls.Add(this.btnViewCart);
+            this.grpCreatePO.Controls.Add(this.btnAddToCart);
             this.grpCreatePO.Controls.Add(this.btnCreatePO);
             this.grpCreatePO.Controls.Add(this.txtNotes);
             this.grpCreatePO.Controls.Add(this.lblNotes);
@@ -102,6 +107,36 @@ namespace test1
             this.grpCreatePO.TabStop = false;
             this.grpCreatePO.Text = "Step 1: Create Purchase Order (P.O.)";
             // 
+            // btnViewCart
+            // 
+            this.btnViewCart.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(28)))), ((int)(((byte)(61)))), ((int)(((byte)(115)))));
+            this.btnViewCart.FlatAppearance.BorderSize = 0;
+            this.btnViewCart.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnViewCart.Font = new System.Drawing.Font("Segoe UI Semibold", 9.75F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnViewCart.ForeColor = System.Drawing.Color.White;
+            this.btnViewCart.Location = new System.Drawing.Point(20, 472);
+            this.btnViewCart.Name = "btnViewCart";
+            this.btnViewCart.Size = new System.Drawing.Size(310, 42);
+            this.btnViewCart.TabIndex = 14;
+            this.btnViewCart.Text = "View Cart (0)";
+            this.btnViewCart.UseVisualStyleBackColor = false;
+            this.btnViewCart.Click += new System.EventHandler(this.btnViewCart_Click);
+            // 
+            // btnAddToCart
+            // 
+            this.btnAddToCart.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(28)))), ((int)(((byte)(61)))), ((int)(((byte)(115)))));
+            this.btnAddToCart.FlatAppearance.BorderSize = 0;
+            this.btnAddToCart.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnAddToCart.Font = new System.Drawing.Font("Segoe UI Semibold", 9.75F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnAddToCart.ForeColor = System.Drawing.Color.White;
+            this.btnAddToCart.Location = new System.Drawing.Point(20, 368);
+            this.btnAddToCart.Name = "btnAddToCart";
+            this.btnAddToCart.Size = new System.Drawing.Size(310, 42);
+            this.btnAddToCart.TabIndex = 13;
+            this.btnAddToCart.Text = "📑  Add to Cart";
+            this.btnAddToCart.UseVisualStyleBackColor = false;
+            this.btnAddToCart.Click += new System.EventHandler(this.btnAddToCart_Click);
+            // 
             // btnCreatePO
             // 
             this.btnCreatePO.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(28)))), ((int)(((byte)(61)))), ((int)(((byte)(115)))));
@@ -109,7 +144,7 @@ namespace test1
             this.btnCreatePO.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnCreatePO.Font = new System.Drawing.Font("Segoe UI Semibold", 9.75F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.btnCreatePO.ForeColor = System.Drawing.Color.White;
-            this.btnCreatePO.Location = new System.Drawing.Point(20, 390);
+            this.btnCreatePO.Location = new System.Drawing.Point(20, 416);
             this.btnCreatePO.Name = "btnCreatePO";
             this.btnCreatePO.Size = new System.Drawing.Size(310, 42);
             this.btnCreatePO.TabIndex = 12;
@@ -119,7 +154,7 @@ namespace test1
             // 
             // txtNotes
             // 
-            this.txtNotes.Location = new System.Drawing.Point(20, 310);
+            this.txtNotes.Location = new System.Drawing.Point(20, 302);
             this.txtNotes.Multiline = true;
             this.txtNotes.Name = "txtNotes";
             this.txtNotes.Size = new System.Drawing.Size(310, 60);
@@ -128,7 +163,7 @@ namespace test1
             // lblNotes
             // 
             this.lblNotes.AutoSize = true;
-            this.lblNotes.Location = new System.Drawing.Point(20, 290);
+            this.lblNotes.Location = new System.Drawing.Point(20, 282);
             this.lblNotes.Name = "lblNotes";
             this.lblNotes.Size = new System.Drawing.Size(116, 15);
             this.lblNotes.TabIndex = 10;
@@ -232,6 +267,7 @@ namespace test1
             this.cmbSupplier.Name = "cmbSupplier";
             this.cmbSupplier.Size = new System.Drawing.Size(310, 23);
             this.cmbSupplier.TabIndex = 1;
+            this.cmbSupplier.DropDown += new System.EventHandler(this.cmbSupplier_DropDown);
             this.cmbSupplier.SelectedIndexChanged += new System.EventHandler(this.cmbSupplier_SelectedIndexChanged);
             // 
             // lblSupplier
@@ -355,12 +391,29 @@ namespace test1
             // 
             // pnlPOActions
             // 
+            this.pnlPOActions.Controls.Add(this.btnExcel);
             this.pnlPOActions.Controls.Add(this.btnReceiveGoods);
             this.pnlPOActions.Dock = System.Windows.Forms.DockStyle.Bottom;
             this.pnlPOActions.Location = new System.Drawing.Point(3, 457);
             this.pnlPOActions.Name = "pnlPOActions";
             this.pnlPOActions.Size = new System.Drawing.Size(627, 60);
             this.pnlPOActions.TabIndex = 1;
+            // 
+            // btnExcel
+            // 
+            this.btnExcel.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left)));
+            this.btnExcel.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(21)))), ((int)(((byte)(128)))), ((int)(((byte)(61)))));
+            this.btnExcel.FlatAppearance.BorderSize = 0;
+            this.btnExcel.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnExcel.Font = new System.Drawing.Font("Segoe UI Semibold", 9.75F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnExcel.ForeColor = System.Drawing.Color.White;
+            this.btnExcel.Location = new System.Drawing.Point(12, 10);
+            this.btnExcel.Name = "btnExcel";
+            this.btnExcel.Size = new System.Drawing.Size(180, 40);
+            this.btnExcel.TabIndex = 1;
+            this.btnExcel.Text = "Export Excel";
+            this.btnExcel.UseVisualStyleBackColor = false;
+            this.btnExcel.Click += new System.EventHandler(this.btnExcel_Click);
             // 
             // btnReceiveGoods
             // 
@@ -436,5 +489,8 @@ namespace test1
         private System.Windows.Forms.DataGridViewTextBoxColumn colDate;
         private System.Windows.Forms.DataGridViewTextBoxColumn colStatus;
         private System.Windows.Forms.DataGridViewTextBoxColumn colReceived;
+        private System.Windows.Forms.Button btnAddToCart;
+        private System.Windows.Forms.Button btnViewCart;
+        private System.Windows.Forms.Button btnExcel;
     }
 }

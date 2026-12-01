@@ -41,12 +41,15 @@
     <Reference Include="System.Data" />
     <Reference Include="System.Deployment" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="DatabaseHelper.cs" />
+    <Compile Include="ExcelExportHelper.cs" />
+    <Compile Include="PdfReceiptHelper.cs" />
     <Compile Include="FormCustomers.cs">
       <SubType>Form</SubType>
     </Compile>
