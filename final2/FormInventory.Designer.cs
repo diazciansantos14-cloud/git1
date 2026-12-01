@@ -18,6 +18,7 @@ namespace test1
         private void InitializeComponent()
         {
             this.pnlTop = new System.Windows.Forms.Panel();
+            this.btnExcel = new System.Windows.Forms.Button();
             this.btnRefresh = new System.Windows.Forms.Button();
             this.chkInStockOnly = new System.Windows.Forms.CheckBox();
             this.cmbTypeFilter = new System.Windows.Forms.ComboBox();
@@ -69,6 +70,7 @@ namespace test1
             // 
             // pnlTop
             // 
+            this.pnlTop.Controls.Add(this.btnExcel);
             this.pnlTop.Controls.Add(this.btnRefresh);
             this.pnlTop.Controls.Add(this.chkInStockOnly);
             this.pnlTop.Controls.Add(this.cmbTypeFilter);
@@ -82,6 +84,22 @@ namespace test1
             this.pnlTop.Name = "pnlTop";
             this.pnlTop.Size = new System.Drawing.Size(1076, 80);
             this.pnlTop.TabIndex = 0;
+            // 
+            // btnExcel
+            // 
+            this.btnExcel.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.btnExcel.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(21)))), ((int)(((byte)(128)))), ((int)(((byte)(61)))));
+            this.btnExcel.FlatAppearance.BorderSize = 0;
+            this.btnExcel.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnExcel.Font = new System.Drawing.Font("Segoe UI Semibold", 8.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnExcel.ForeColor = System.Drawing.Color.White;
+            this.btnExcel.Location = new System.Drawing.Point(854, 43);
+            this.btnExcel.Name = "btnExcel";
+            this.btnExcel.Size = new System.Drawing.Size(110, 25);
+            this.btnExcel.TabIndex = 9;
+            this.btnExcel.Text = "Export Excel";
+            this.btnExcel.UseVisualStyleBackColor = false;
+            this.btnExcel.Click += new System.EventHandler(this.btnExcel_Click);
             // 
             // btnRefresh
             // 
@@ -583,5 +601,6 @@ namespace test1
         private System.Windows.Forms.Button btnAddUnit;
         private System.Windows.Forms.Button btnClearFields;
         private System.Windows.Forms.Button btnUpdateUnit;
+        private System.Windows.Forms.Button btnExcel;
     }
 }

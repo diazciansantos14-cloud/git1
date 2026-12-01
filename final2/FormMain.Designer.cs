@@ -46,6 +46,11 @@ namespace test1
             this.lblCurrentViewTitle = new System.Windows.Forms.Label();
             this.pnlContent = new System.Windows.Forms.Panel();
             this.pnlDashboard = new System.Windows.Forms.Panel();
+            this.cmbFilter = new System.Windows.Forms.ComboBox();
+            this.btnExcel = new System.Windows.Forms.Button();
+            this.btnSearch = new System.Windows.Forms.Button();
+            this.txtSearch = new System.Windows.Forms.TextBox();
+            this.lblSearch = new System.Windows.Forms.Label();
             this.dgvUpcomingDues = new System.Windows.Forms.DataGridView();
             this.colCustomer = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.colUnit = new System.Windows.Forms.DataGridViewTextBoxColumn();
@@ -59,9 +64,6 @@ namespace test1
             this.lblCountContracts = new System.Windows.Forms.Label();
             this.grpMetricStock = new System.Windows.Forms.GroupBox();
             this.lblCountStock = new System.Windows.Forms.Label();
-            this.btnSearch = new System.Windows.Forms.Button();
-            this.txtSearch = new System.Windows.Forms.TextBox();
-            this.lblSearch = new System.Windows.Forms.Label();
             this.pnlSidebar.SuspendLayout();
             this.pnlSubAdmin.SuspendLayout();
             this.pnlSubProcurement.SuspendLayout();
@@ -496,6 +498,8 @@ namespace test1
             // 
             // pnlDashboard
             // 
+            this.pnlDashboard.Controls.Add(this.cmbFilter);
+            this.pnlDashboard.Controls.Add(this.btnExcel);
             this.pnlDashboard.Controls.Add(this.btnSearch);
             this.pnlDashboard.Controls.Add(this.txtSearch);
             this.pnlDashboard.Controls.Add(this.lblSearch);
@@ -511,6 +515,56 @@ namespace test1
             this.pnlDashboard.Size = new System.Drawing.Size(1040, 655);
             this.pnlDashboard.TabIndex = 0;
             this.pnlDashboard.Paint += new System.Windows.Forms.PaintEventHandler(this.pnlDashboard_Paint);
+            // 
+            // cmbFilter
+            // 
+            this.cmbFilter.FormattingEnabled = true;
+            this.cmbFilter.Location = new System.Drawing.Point(450, 171);
+            this.cmbFilter.Name = "cmbFilter";
+            this.cmbFilter.Size = new System.Drawing.Size(135, 21);
+            this.cmbFilter.TabIndex = 9;
+            this.cmbFilter.SelectedIndexChanged += new System.EventHandler(this.cmbFilter_SelectedIndexChanged);
+            // 
+            // btnExcel
+            // 
+            this.btnExcel.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(21)))), ((int)(((byte)(128)))), ((int)(((byte)(61)))));
+            this.btnExcel.FlatAppearance.BorderSize = 0;
+            this.btnExcel.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnExcel.Font = new System.Drawing.Font("Segoe UI Semibold", 8.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnExcel.ForeColor = System.Drawing.Color.White;
+            this.btnExcel.Location = new System.Drawing.Point(914, 169);
+            this.btnExcel.Name = "btnExcel";
+            this.btnExcel.Size = new System.Drawing.Size(101, 24);
+            this.btnExcel.TabIndex = 10;
+            this.btnExcel.Text = "Export Excel";
+            this.btnExcel.UseVisualStyleBackColor = false;
+            this.btnExcel.Click += new System.EventHandler(this.btnExcel_Click);
+            // 
+            // btnSearch
+            // 
+            this.btnSearch.Location = new System.Drawing.Point(832, 169);
+            this.btnSearch.Name = "btnSearch";
+            this.btnSearch.Size = new System.Drawing.Size(75, 24);
+            this.btnSearch.TabIndex = 7;
+            this.btnSearch.Text = "Search";
+            this.btnSearch.UseVisualStyleBackColor = true;
+            // 
+            // txtSearch
+            // 
+            this.txtSearch.Location = new System.Drawing.Point(640, 171);
+            this.txtSearch.Name = "txtSearch";
+            this.txtSearch.Size = new System.Drawing.Size(185, 20);
+            this.txtSearch.TabIndex = 6;
+            this.txtSearch.TextChanged += new System.EventHandler(this.txtSearch_TextChanged);
+            // 
+            // lblSearch
+            // 
+            this.lblSearch.AutoSize = true;
+            this.lblSearch.Location = new System.Drawing.Point(592, 174);
+            this.lblSearch.Name = "lblSearch";
+            this.lblSearch.Size = new System.Drawing.Size(44, 13);
+            this.lblSearch.TabIndex = 8;
+            this.lblSearch.Text = "Search:";
             // 
             // dgvUpcomingDues
             // 
@@ -534,6 +588,7 @@ namespace test1
             this.dgvUpcomingDues.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
             this.dgvUpcomingDues.Size = new System.Drawing.Size(990, 420);
             this.dgvUpcomingDues.TabIndex = 4;
+            this.dgvUpcomingDues.CellFormatting += new System.Windows.Forms.DataGridViewCellFormattingEventHandler(this.dgvUpcomingDues_CellFormatting);
             // 
             // colCustomer
             // 
@@ -588,6 +643,7 @@ namespace test1
             this.grpMetricOverdue.TabIndex = 2;
             this.grpMetricOverdue.TabStop = false;
             this.grpMetricOverdue.Text = "⚠️ Overdue Collections";
+            this.grpMetricOverdue.Enter += new System.EventHandler(this.grpMetricOverdue_Enter);
             // 
             // lblCountOverdue
             // 
@@ -647,32 +703,6 @@ namespace test1
             this.lblCountStock.Size = new System.Drawing.Size(50, 59);
             this.lblCountStock.TabIndex = 0;
             this.lblCountStock.Text = "0";
-            // 
-            // btnSearch
-            // 
-            this.btnSearch.Location = new System.Drawing.Point(934, 170);
-            this.btnSearch.Name = "btnSearch";
-            this.btnSearch.Size = new System.Drawing.Size(80, 24);
-            this.btnSearch.TabIndex = 7;
-            this.btnSearch.Text = "Search";
-            this.btnSearch.UseVisualStyleBackColor = true;
-            // 
-            // txtSearch
-            // 
-            this.txtSearch.Location = new System.Drawing.Point(687, 171);
-            this.txtSearch.Name = "txtSearch";
-            this.txtSearch.Size = new System.Drawing.Size(240, 20);
-            this.txtSearch.TabIndex = 6;
-            this.txtSearch.TextChanged += new System.EventHandler(this.txtSearch_TextChanged);
-            // 
-            // lblSearch
-            // 
-            this.lblSearch.AutoSize = true;
-            this.lblSearch.Location = new System.Drawing.Point(636, 174);
-            this.lblSearch.Name = "lblSearch";
-            this.lblSearch.Size = new System.Drawing.Size(44, 13);
-            this.lblSearch.TabIndex = 8;
-            this.lblSearch.Text = "Search:";
             // 
             // FormMain
             // 
@@ -755,5 +785,7 @@ namespace test1
         private System.Windows.Forms.Button btnSearch;
         private System.Windows.Forms.TextBox txtSearch;
         private System.Windows.Forms.Label lblSearch;
+        private System.Windows.Forms.ComboBox cmbFilter;
+        private System.Windows.Forms.Button btnExcel;
     }
 }
