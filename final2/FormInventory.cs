@@ -254,5 +254,10 @@ namespace test1
             nudInstallPrice.Value = 0;
             nudStockQty.Value = 0;
         }
+
+        private void btnExcel_Click(object sender, EventArgs e)
+        {
+            ExcelExportHelper.ExportDataGridView(this, dgvInventory, "Inventory", "Inventory");
+        }
     }
 }

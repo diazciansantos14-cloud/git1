@@ -9,6 +9,7 @@ namespace test1
     public partial class FormMain : Form
     {
         private Form activeChildForm = null;
+        private Font dueBoldFont = null;
 
         public FormMain()
         {
@@ -25,6 +26,7 @@ namespace test1
             colAmountDue.DataPropertyName = "AmountDue";
             colContact.DataPropertyName = "ContactNumber";
 
+            colDueDate.DefaultCellStyle.Format = "MMM dd, yyyy";
             colAmountDue.DefaultCellStyle.Format = "₱#,##0.00";
 
             // Display user info from session
@@ -38,7 +40,16 @@ namespace test1
                 btnSubMasterData.Enabled = false;
                 btnSubMasterData.Text += " 🔒";
             }
-
+            cmbFilter.Items.AddRange(new object[]
+{
+    "Due Date (Earliest First)",
+    "Customer Name (A-Z)",
+    "Overdue Only",
+    "Due Today",
+    "Due This Week"
+});
+            cmbFilter.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbFilter.SelectedIndex = 0;
             ShowDashboardView();
         }
 
@@ -363,6 +374,7 @@ namespace test1
                 {
                     conn.Open();
                     string search = txtSearch.Text.Trim();
+                    string filter = cmbFilter.SelectedItem?.ToString() ?? "Due Date (Earliest First)";
 
                     string query = @"
                 SELECT  cust.FullName AS CustomerName,
@@ -386,7 +398,22 @@ namespace test1
                               OR CAST(sc.ContractID AS NVARCHAR) LIKE @Search)";
                     }
 
-                    query += " ORDER BY s.DueDate ASC";
+                    if (filter == "Overdue Only")
+                    {
+                        query += " AND s.DueDate < CAST(GETDATE() AS DATE)";
+                    }
+                    else if (filter == "Due Today")
+                    {
+                        query += " AND CAST(s.DueDate AS DATE) = CAST(GETDATE() AS DATE)";
+                    }
+                    else if (filter == "Due This Week")
+                    {
+                        query += " AND s.DueDate >= CAST(GETDATE() AS DATE) AND s.DueDate < DATEADD(DAY, 7, CAST(GETDATE() AS DATE))";
+                    }
+
+                    query += filter == "Customer Name (A-Z)"
+                        ? " ORDER BY cust.FullName ASC, s.DueDate ASC"
+                        : " ORDER BY s.DueDate ASC";
 
                     using (SqlCommand cmd = new SqlCommand(query, conn))
                     {
@@ -416,10 +443,59 @@ namespace test1
                 MessageBox.Show("Error loading collections: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
+        
 
         private void txtSearch_TextChanged(object sender, EventArgs e)
         {
             LoadUpcomingCollections();
+        }
+
+        private void cmbFilter_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            LoadUpcomingCollections(); 
+        }
+
+        private void dgvUpcomingDues_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+
+            DataGridViewColumn col = dgvUpcomingDues.Columns[e.ColumnIndex];
+            if (col.Name != "colDueDate" && col.DataPropertyName != "DueDate") return;
+
+            object val = e.Value ?? dgvUpcomingDues.Rows[e.RowIndex].Cells[e.ColumnIndex].Value;
+            if (val == null || val == DBNull.Value) return;
+
+            if (DateTime.TryParse(val.ToString(), out DateTime due) && due.Date <= DateTime.Today)
+            {
+                if (dueBoldFont == null)
+                    dueBoldFont = new Font(dgvUpcomingDues.Font, FontStyle.Bold);
+
+                e.CellStyle.ForeColor = Color.Red;
+                e.CellStyle.BackColor = Color.MistyRose;
+                e.CellStyle.Font = dueBoldFont;
+                e.CellStyle.SelectionForeColor = Color.Red;
+                e.CellStyle.SelectionBackColor = Color.MistyRose;
+            }
+        }
+
+        private void btnExcel_Click(object sender, EventArgs e)
+        {
+            ExcelExportHelper.ExportDataGridView(
+                this,
+                dgvUpcomingDues,
+                "UpcomingCollections",
+                "Upcoming Collections",
+                (col, cell) =>
+                {
+                    bool isDueCol = col.Name == "colDueDate" || col.DataPropertyName == "DueDate";
+                    return isDueCol && cell.Value != null && cell.Value != DBNull.Value &&
+                           DateTime.TryParse(cell.Value.ToString(), out DateTime due) && due.Date <= DateTime.Today;
+                });
+        }
+
+        private void grpMetricOverdue_Enter(object sender, EventArgs e)
+        {
+
         }
     }
 }
