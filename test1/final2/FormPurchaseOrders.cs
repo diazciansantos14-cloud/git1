@@ -14,6 +14,14 @@ namespace test1
 
         private void FormPurchaseOrders_Load(object sender, EventArgs e)
         {
+            try
+            {
+                DatabaseHelper.EnsureSupplierBrandsTable();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error initializing supplier brands table: " + ex.Message, "Database Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
             InitCart();
             LoadSuppliersDropdown();
             LoadPurchaseOrders();
@@ -144,7 +152,7 @@ namespace test1
                     conn.Open();
                     string query = @"SELECT po.POID, po.PONumber, s.SupplierName,
                                             inv.Brand + ' ' + inv.Model + ' (' + inv.Horsepower + ')' AS ACUnit,
-                                            poi.QuantityOrdered, poi.UnitCost, poi.TotalCost,
+                                            poi.QuantityOrdered, poi.QuantityReceived, poi.UnitCost, poi.TotalCost,
                                             po.OrderDate, po.Status, po.ReceivedDate
                                      FROM PurchaseOrders po
                                      INNER JOIN Suppliers s ON po.SupplierID = s.SupplierID
@@ -161,6 +169,7 @@ namespace test1
                     colSupplier.DataPropertyName = "SupplierName";
                     colACUnit.DataPropertyName = "ACUnit";
                     colQty.DataPropertyName = "QuantityOrdered";
+                    colQtyReceived.DataPropertyName = "QuantityReceived";
                     colCost.DataPropertyName = "UnitCost";
                     colTotal.DataPropertyName = "TotalCost";
                     colDate.DataPropertyName = "OrderDate";
@@ -315,6 +324,17 @@ namespace test1
             }
         }
 
+        private sealed class DeliveryLineItem
+        {
+            public int POItemID { get; set; }
+            public int ItemID { get; set; }
+            public string UnitName { get; set; }
+            public int QuantityOrdered { get; set; }
+            public int PreviouslyReceived { get; set; }
+            public int Remaining => Math.Max(0, QuantityOrdered - PreviouslyReceived);
+            public int QuantityReceivingNow { get; set; }
+        }
+
         // 2. GOODS RECEIPT (THIS IS WHERE PHYSICAL STOCK INCREASES!)
         private void btnReceiveGoods_Click(object sender, EventArgs e)
         {
@@ -327,6 +347,7 @@ namespace test1
             try
             {
                 int poId = Convert.ToInt32(dgvPOs.CurrentRow.Cells["colPOID"].Value);
+                string poNumber = dgvPOs.CurrentRow.Cells["colPONumber"].Value?.ToString() ?? $"PO #{poId}";
                 string status = dgvPOs.CurrentRow.Cells["colStatus"].Value?.ToString() ?? "";
 
                 if (status == "Received")
@@ -335,11 +356,68 @@ namespace test1
                     return;
                 }
 
-                DialogResult result = MessageBox.Show(
-                    $"Confirm goods receipt for PO #{poId}?\n\nThis will increment the physical warehouse stock quantity in Inventory.",
-                    "Confirm Goods Receipt (SAP MM)", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                var deliveryItems = new System.Collections.Generic.List<DeliveryLineItem>();
+                using (SqlConnection conn = DatabaseHelper.GetConnection())
+                {
+                    conn.Open();
+                    string getItemsQuery = @"
+                        SELECT poi.POItemID, poi.ItemID,
+                               inv.Brand + ' ' + inv.Model + ' (' + inv.Horsepower + ')' AS ACUnit,
+                               poi.QuantityOrdered, poi.QuantityReceived
+                        FROM PurchaseOrderItems poi
+                        INNER JOIN Inventory inv ON poi.ItemID = inv.ItemID
+                        WHERE poi.POID = @POID
+                        ORDER BY poi.POItemID";
+                    using (SqlCommand cmdGet = new SqlCommand(getItemsQuery, conn))
+                    {
+                        cmdGet.Parameters.AddWithValue("@POID", poId);
+                        using (SqlDataReader r = cmdGet.ExecuteReader())
+                        {
+                            while (r.Read())
+                            {
+                                deliveryItems.Add(new DeliveryLineItem
+                                {
+                                    POItemID = Convert.ToInt32(r["POItemID"]),
+                                    ItemID = Convert.ToInt32(r["ItemID"]),
+                                    UnitName = r["ACUnit"]?.ToString() ?? "",
+                                    QuantityOrdered = Convert.ToInt32(r["QuantityOrdered"]),
+                                    PreviouslyReceived = Convert.ToInt32(r["QuantityReceived"])
+                                });
+                            }
+                        }
+                    }
+                }
 
-                if (result != DialogResult.Yes) return;
+                if (deliveryItems.Count == 0)
+                {
+                    MessageBox.Show("No items were found for this Purchase Order.", "Goods Receipt", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                bool hasRemaining = false;
+                foreach (var item in deliveryItems)
+                {
+                    if (item.Remaining > 0)
+                    {
+                        hasRemaining = true;
+                        break;
+                    }
+                }
+
+                if (!hasRemaining)
+                {
+                    MessageBox.Show("All items for this Purchase Order have already been received.", "Already Received", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                if (!PromptDeliveryQuantities(poNumber, status, deliveryItems))
+                    return;
+
+                int totalQtyNow = 0;
+                int itemsUpdated = 0;
+                int totalOrderedAfter = 0;
+                int totalReceivedAfter = 0;
+                bool isBackOrder = false;
 
                 using (SqlConnection conn = DatabaseHelper.GetConnection())
                 {
@@ -348,71 +426,333 @@ namespace test1
                     {
                         try
                         {
-                            // 1. Get all PO Item details
-                            string getItemQuery = "SELECT ItemID, QuantityOrdered FROM PurchaseOrderItems WHERE POID = @POID";
-                            var poItems = new System.Collections.Generic.List<(int ItemId, int Qty)>();
-                            using (SqlCommand cmdGet = new SqlCommand(getItemQuery, conn, trans))
+                            string updateStock = "UPDATE Inventory SET StockQty = StockQty + @Qty WHERE ItemID = @ItemID";
+                            string updatePOItem = "UPDATE PurchaseOrderItems SET QuantityReceived = QuantityReceived + @Qty WHERE POItemID = @POItemID";
+
+                            foreach (var item in deliveryItems)
                             {
-                                cmdGet.Parameters.AddWithValue("@POID", poId);
-                                using (SqlDataReader r = cmdGet.ExecuteReader())
+                                if (item.QuantityReceivingNow <= 0) continue;
+
+                                using (SqlCommand cmdStock = new SqlCommand(updateStock, conn, trans))
                                 {
-                                    while (r.Read())
+                                    cmdStock.Parameters.AddWithValue("@Qty", item.QuantityReceivingNow);
+                                    cmdStock.Parameters.AddWithValue("@ItemID", item.ItemID);
+                                    cmdStock.ExecuteNonQuery();
+                                }
+
+                                using (SqlCommand cmdItem = new SqlCommand(updatePOItem, conn, trans))
+                                {
+                                    cmdItem.Parameters.AddWithValue("@Qty", item.QuantityReceivingNow);
+                                    cmdItem.Parameters.AddWithValue("@POItemID", item.POItemID);
+                                    cmdItem.ExecuteNonQuery();
+                                }
+
+                                totalQtyNow += item.QuantityReceivingNow;
+                                itemsUpdated++;
+                            }
+
+                            string summaryQuery = @"
+                                SELECT SUM(QuantityOrdered) AS TotalOrdered,
+                                       SUM(QuantityReceived) AS TotalReceived,
+                                       SUM(CASE WHEN QuantityReceived < QuantityOrdered THEN 1 ELSE 0 END) AS PendingItems
+                                FROM PurchaseOrderItems
+                                WHERE POID = @POID";
+                            using (SqlCommand cmdSum = new SqlCommand(summaryQuery, conn, trans))
+                            {
+                                cmdSum.Parameters.AddWithValue("@POID", poId);
+                                using (SqlDataReader r = cmdSum.ExecuteReader())
+                                {
+                                    if (r.Read())
                                     {
-                                        poItems.Add((Convert.ToInt32(r["ItemID"]), Convert.ToInt32(r["QuantityOrdered"])));
+                                        totalOrderedAfter = r["TotalOrdered"] == DBNull.Value ? 0 : Convert.ToInt32(r["TotalOrdered"]);
+                                        totalReceivedAfter = r["TotalReceived"] == DBNull.Value ? 0 : Convert.ToInt32(r["TotalReceived"]);
+                                        int pendingItems = r["PendingItems"] == DBNull.Value ? 0 : Convert.ToInt32(r["PendingItems"]);
+                                        isBackOrder = pendingItems > 0;
                                     }
                                 }
                             }
 
-                            // 2. INCREMENT PHYSICAL STOCK IN INVENTORY FOR EVERY ITEM IN THE PO
-                            int totalQtyReceived = 0;
-                            string updateStock = "UPDATE Inventory SET StockQty = StockQty + @Qty WHERE ItemID = @ItemID";
-                            foreach (var poItem in poItems)
+                            string existingNotes = null;
+                            using (SqlCommand cmdNotes = new SqlCommand("SELECT Notes FROM PurchaseOrders WHERE POID = @POID", conn, trans))
                             {
-                                using (SqlCommand cmdStock = new SqlCommand(updateStock, conn, trans))
-                                {
-                                    cmdStock.Parameters.AddWithValue("@Qty", poItem.Qty);
-                                    cmdStock.Parameters.AddWithValue("@ItemID", poItem.ItemId);
-                                    cmdStock.ExecuteNonQuery();
-                                }
-                                totalQtyReceived += poItem.Qty;
+                                cmdNotes.Parameters.AddWithValue("@POID", poId);
+                                object val = cmdNotes.ExecuteScalar();
+                                if (val != null && val != DBNull.Value)
+                                    existingNotes = val.ToString();
                             }
 
-                            // 3. Update PO Item received count
-                            string updatePOItem = "UPDATE PurchaseOrderItems SET QuantityReceived = QuantityOrdered WHERE POID = @POID";
-                            using (SqlCommand cmdItem = new SqlCommand(updatePOItem, conn, trans))
-                            {
-                                cmdItem.Parameters.AddWithValue("@POID", poId);
-                                cmdItem.ExecuteNonQuery();
-                            }
+                            string newStatus = isBackOrder ? "Back Order" : "Received";
+                            string updatedNotes = BuildBackOrderNote(existingNotes, isBackOrder, totalReceivedAfter, totalOrderedAfter);
 
-                            // 4. Update PO Header status to 'Received'
-                            string updatePO = "UPDATE PurchaseOrders SET Status = 'Received', ReceivedDate = GETDATE() WHERE POID = @POID";
+                            string updatePO = "UPDATE PurchaseOrders SET Status = @Status, ReceivedDate = GETDATE(), Notes = @Notes WHERE POID = @POID";
                             using (SqlCommand cmdPO = new SqlCommand(updatePO, conn, trans))
                             {
+                                cmdPO.Parameters.AddWithValue("@Status", newStatus);
+                                cmdPO.Parameters.AddWithValue("@Notes", string.IsNullOrWhiteSpace(updatedNotes) ? (object)DBNull.Value : updatedNotes);
                                 cmdPO.Parameters.AddWithValue("@POID", poId);
                                 cmdPO.ExecuteNonQuery();
                             }
 
                             trans.Commit();
-
-                            MessageBox.Show(
-                                $"Goods Receipt Confirmed!\n\nAdded +{totalQtyReceived} units across {poItems.Count} item(s) to Inventory Stock.\nPO Status updated to 'Received'.",
-                                "Goods Receipt Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                            LoadPurchaseOrders();
                         }
-                        catch (Exception exInner)
+                        catch
                         {
                             trans.Rollback();
-                            throw exInner;
+                            throw;
                         }
                     }
                 }
+
+                if (isBackOrder)
+                {
+                    int remaining = totalOrderedAfter - totalReceivedAfter;
+                    MessageBox.Show(
+                        $"Partial Delivery Recorded (Back Order)!\n\nAdded +{totalQtyNow} unit(s) across {itemsUpdated} item(s) to Inventory Stock.\nTotal Received: {totalReceivedAfter} of {totalOrderedAfter} ({remaining} unit(s) on Back Order).\nPO Status updated to 'Back Order'.",
+                        "Back Order Recorded", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                else
+                {
+                    MessageBox.Show(
+                        $"Goods Receipt Confirmed!\n\nAdded +{totalQtyNow} unit(s) across {itemsUpdated} item(s) to Inventory Stock.\nPO Status updated to 'Received'.",
+                        "Goods Receipt Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+
+                LoadPurchaseOrders();
             }
             catch (Exception ex)
             {
                 MessageBox.Show("Goods receipt failed: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        private bool PromptDeliveryQuantities(string poNumber, string currentStatus, System.Collections.Generic.List<DeliveryLineItem> items)
+        {
+            using (Form dlg = new Form())
+            {
+                dlg.Text = "Confirm Delivery / Goods Receipt";
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+
+                int rowHeight = 36;
+                int visibleRows = Math.Min(items.Count, 6);
+                int listHeight = Math.Max(rowHeight, visibleRows * rowHeight + 8);
+                dlg.ClientSize = new System.Drawing.Size(560, 145 + listHeight);
+
+                Label lblHeader = new Label();
+                lblHeader.Left = 16;
+                lblHeader.Top = 12;
+                lblHeader.Width = 528;
+                lblHeader.Height = 22;
+                lblHeader.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Bold);
+                lblHeader.Text = currentStatus == "Back Order" ? $"{poNumber}  (Back Order)" : poNumber;
+
+                Label lblHint = new Label();
+                lblHint.Left = 16;
+                lblHint.Top = 36;
+                lblHint.Width = 528;
+                lblHint.Height = 18;
+                lblHint.ForeColor = System.Drawing.Color.DimGray;
+                lblHint.Text = "Input quantity received. If received is less than ordered, the PO is marked as Back Order.";
+
+                Label lblColUnit = new Label { Left = 16, Top = 62, Width = 250, Text = "AC Unit", Font = new System.Drawing.Font("Segoe UI", 8.5F, System.Drawing.FontStyle.Bold) };
+                Label lblColOrd = new Label { Left = 272, Top = 62, Width = 60, Text = "Ordered", TextAlign = System.Drawing.ContentAlignment.MiddleRight, Font = new System.Drawing.Font("Segoe UI", 8.5F, System.Drawing.FontStyle.Bold) };
+                Label lblColPrev = new Label { Left = 338, Top = 62, Width = 65, Text = "Prev. Rcvd", TextAlign = System.Drawing.ContentAlignment.MiddleRight, Font = new System.Drawing.Font("Segoe UI", 8.5F, System.Drawing.FontStyle.Bold) };
+                Label lblColNow = new Label { Left = 414, Top = 62, Width = 120, Text = "Qty Received Now", TextAlign = System.Drawing.ContentAlignment.MiddleRight, Font = new System.Drawing.Font("Segoe UI", 8.5F, System.Drawing.FontStyle.Bold) };
+
+                Panel pnlRows = new Panel();
+                pnlRows.Left = 12;
+                pnlRows.Top = 84;
+                pnlRows.Width = 536;
+                pnlRows.Height = listHeight;
+                pnlRows.AutoScroll = true;
+                pnlRows.BorderStyle = BorderStyle.FixedSingle;
+
+                Label lblPreview = new Label();
+                lblPreview.Left = 16;
+                lblPreview.Top = 92 + listHeight;
+                lblPreview.Width = 300;
+                lblPreview.Height = 36;
+                lblPreview.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+
+                Button btnConfirm = new Button();
+                btnConfirm.Text = "Confirm Delivery";
+                btnConfirm.Width = 135;
+                btnConfirm.Height = 30;
+                btnConfirm.Top = 94 + listHeight;
+                btnConfirm.Left = 313;
+
+                Button btnCancel = new Button();
+                btnCancel.Text = "Cancel";
+                btnCancel.Width = 90;
+                btnCancel.Height = 30;
+                btnCancel.Top = 94 + listHeight;
+                btnCancel.Left = 454;
+                btnCancel.DialogResult = DialogResult.Cancel;
+
+                var inputs = new System.Collections.Generic.List<(DeliveryLineItem Item, NumericUpDown Nud)>();
+
+                Action updatePreview = () =>
+                {
+                    int totalOrdered = 0;
+                    int totalAfter = 0;
+                    int totalNow = 0;
+                    foreach (var item in items)
+                    {
+                        totalOrdered += item.QuantityOrdered;
+                        totalAfter += item.PreviouslyReceived;
+                    }
+                    foreach (var pair in inputs)
+                    {
+                        int now = (int)pair.Nud.Value;
+                        totalNow += now;
+                        totalAfter += now;
+                    }
+
+                    if (totalNow <= 0)
+                    {
+                        lblPreview.ForeColor = System.Drawing.Color.Firebrick;
+                        lblPreview.Text = "Enter at least 1 unit received.";
+                    }
+                    else if (totalAfter < totalOrdered)
+                    {
+                        lblPreview.ForeColor = System.Drawing.Color.DarkOrange;
+                        lblPreview.Text = $"Note: Back Order ({totalOrdered - totalAfter} unit(s) remaining)";
+                    }
+                    else
+                    {
+                        lblPreview.ForeColor = System.Drawing.Color.ForestGreen;
+                        lblPreview.Text = "Status: Received (Full Delivery)";
+                    }
+                };
+
+                int y = 6;
+                NumericUpDown firstEditable = null;
+                foreach (var item in items)
+                {
+                    Label lblUnit = new Label
+                    {
+                        Left = 6,
+                        Top = y + 4,
+                        Width = 248,
+                        Height = 22,
+                        AutoEllipsis = true,
+                        Text = item.UnitName
+                    };
+                    Label lblOrd = new Label
+                    {
+                        Left = 260,
+                        Top = y + 4,
+                        Width = 56,
+                        Height = 22,
+                        TextAlign = System.Drawing.ContentAlignment.MiddleRight,
+                        Text = item.QuantityOrdered.ToString()
+                    };
+                    Label lblPrev = new Label
+                    {
+                        Left = 324,
+                        Top = y + 4,
+                        Width = 60,
+                        Height = 22,
+                        TextAlign = System.Drawing.ContentAlignment.MiddleRight,
+                        Text = item.PreviouslyReceived.ToString()
+                    };
+
+                    NumericUpDown nud = new NumericUpDown
+                    {
+                        Left = 412,
+                        Top = y + 1,
+                        Width = 100,
+                        Minimum = 0,
+                        Maximum = item.Remaining,
+                        Value = item.Remaining,
+                        Enabled = item.Remaining > 0
+                    };
+                    nud.ValueChanged += (s, e) => updatePreview();
+
+                    if (item.Remaining > 0 && firstEditable == null)
+                        firstEditable = nud;
+
+                    pnlRows.Controls.Add(lblUnit);
+                    pnlRows.Controls.Add(lblOrd);
+                    pnlRows.Controls.Add(lblPrev);
+                    pnlRows.Controls.Add(nud);
+                    inputs.Add((item, nud));
+
+                    y += rowHeight;
+                }
+
+                updatePreview();
+
+                btnConfirm.Click += (s, e) =>
+                {
+                    int sumNow = 0;
+                    foreach (var pair in inputs)
+                    {
+                        int val = (int)pair.Nud.Value;
+                        pair.Item.QuantityReceivingNow = val;
+                        sumNow += val;
+                    }
+
+                    if (sumNow <= 0)
+                    {
+                        MessageBox.Show("Please enter a received quantity greater than 0 for at least one item.", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    dlg.DialogResult = DialogResult.OK;
+                    dlg.Close();
+                };
+
+                dlg.Controls.Add(lblHeader);
+                dlg.Controls.Add(lblHint);
+                dlg.Controls.Add(lblColUnit);
+                dlg.Controls.Add(lblColOrd);
+                dlg.Controls.Add(lblColPrev);
+                dlg.Controls.Add(lblColNow);
+                dlg.Controls.Add(pnlRows);
+                dlg.Controls.Add(lblPreview);
+                dlg.Controls.Add(btnConfirm);
+                dlg.Controls.Add(btnCancel);
+                dlg.AcceptButton = btnConfirm;
+                dlg.CancelButton = btnCancel;
+
+                if (firstEditable != null)
+                {
+                    dlg.Shown += (s, e) =>
+                    {
+                        firstEditable.Focus();
+                        firstEditable.Select(0, firstEditable.Text.Length);
+                    };
+                }
+
+                return dlg.ShowDialog(this) == DialogResult.OK;
+            }
+        }
+
+        private static string BuildBackOrderNote(string existingNotes, bool isBackOrder, int totalReceived, int totalOrdered)
+        {
+            string baseNotes = existingNotes ?? string.Empty;
+            int markerIdx = baseNotes.IndexOf("[Back Order", StringComparison.OrdinalIgnoreCase);
+            bool hadBackOrderTag = markerIdx >= 0;
+            if (hadBackOrderTag)
+            {
+                baseNotes = baseNotes.Substring(0, markerIdx).Trim();
+            }
+
+            string tag = isBackOrder
+                ? $"[Back Order: {totalReceived}/{totalOrdered} received, {totalOrdered - totalReceived} remaining]"
+                : (hadBackOrderTag ? "[Back Order Fulfilled]" : string.Empty);
+
+            string combined = string.IsNullOrEmpty(baseNotes)
+                ? tag
+                : (string.IsNullOrEmpty(tag) ? baseNotes : $"{baseNotes} {tag}");
+
+            if (combined.Length > 300)
+                combined = combined.Substring(0, 300);
+
+            return combined;
         }
         private DataTable cartTable = new DataTable();
         private static readonly Random rng = new Random();
@@ -562,6 +902,12 @@ namespace test1
                 lblTotal.Top = 16;
                 lblTotal.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Bold);
 
+                Button btnEditQty = new Button();
+                btnEditQty.Text = "Edit Quantity";
+                btnEditQty.Width = 120;
+                btnEditQty.Top = 10;
+                btnEditQty.Left = 338;
+
                 Button btnRemove = new Button();
                 btnRemove.Text = "Remove Selected";
                 btnRemove.Width = 130;
@@ -580,6 +926,25 @@ namespace test1
                 Action updateTotal = () => lblTotal.Text = "Cart Total: ₱" + GetCartTotal().ToString("N2");
                 updateTotal();
 
+                btnEditQty.Click += (s, ev) =>
+                {
+                    if (grid.CurrentRow == null || !(grid.CurrentRow.DataBoundItem is DataRowView drv))
+                    {
+                        MessageBox.Show("Please select an item to edit.", "Cart", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+
+                    DataRow row = drv.Row;
+                    string unitName = row["Unit"]?.ToString() ?? string.Empty;
+                    int currentQty = Convert.ToInt32(row["Qty"]);
+                    int? updatedQty = PromptEditCartQuantity(unitName, currentQty);
+                    if (updatedQty.HasValue)
+                    {
+                        row["Qty"] = updatedQty.Value;
+                        updateTotal();
+                    }
+                };
+
                 btnRemove.Click += (s, ev) =>
                 {
                     if (grid.CurrentRow == null) return;
@@ -590,6 +955,7 @@ namespace test1
                 };
 
                 bottom.Controls.Add(lblTotal);
+                bottom.Controls.Add(btnEditQty);
                 bottom.Controls.Add(btnRemove);
                 bottom.Controls.Add(btnClose);
 
@@ -615,6 +981,75 @@ namespace test1
             }
 
             RefreshCartState();
+        }
+
+        private int? PromptEditCartQuantity(string unitName, int currentQty)
+        {
+            using (Form editForm = new Form())
+            {
+                editForm.Text = "Edit Quantity";
+                editForm.StartPosition = FormStartPosition.CenterParent;
+                editForm.ClientSize = new System.Drawing.Size(340, 145);
+                editForm.FormBorderStyle = FormBorderStyle.FixedDialog;
+                editForm.MaximizeBox = false;
+                editForm.MinimizeBox = false;
+
+                Label lblUnit = new Label();
+                lblUnit.Left = 16;
+                lblUnit.Top = 14;
+                lblUnit.Width = 308;
+                lblUnit.Height = 22;
+                lblUnit.AutoEllipsis = true;
+                lblUnit.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
+                lblUnit.Text = unitName;
+
+                Label lblQty = new Label();
+                lblQty.AutoSize = true;
+                lblQty.Left = 16;
+                lblQty.Top = 52;
+                lblQty.Text = "Quantity:";
+
+                NumericUpDown nudQty = new NumericUpDown();
+                nudQty.Left = 95;
+                nudQty.Top = 49;
+                nudQty.Width = 229;
+                nudQty.Minimum = 1;
+                nudQty.Maximum = Math.Max(100000, currentQty);
+                nudQty.Value = Math.Max(1, currentQty);
+
+                Button btnSave = new Button();
+                btnSave.Text = "Save";
+                btnSave.Width = 90;
+                btnSave.Top = 98;
+                btnSave.Left = 136;
+                btnSave.DialogResult = DialogResult.OK;
+
+                Button btnCancel = new Button();
+                btnCancel.Text = "Cancel";
+                btnCancel.Width = 90;
+                btnCancel.Top = 98;
+                btnCancel.Left = 234;
+                btnCancel.DialogResult = DialogResult.Cancel;
+
+                editForm.Controls.Add(lblUnit);
+                editForm.Controls.Add(lblQty);
+                editForm.Controls.Add(nudQty);
+                editForm.Controls.Add(btnSave);
+                editForm.Controls.Add(btnCancel);
+                editForm.AcceptButton = btnSave;
+                editForm.CancelButton = btnCancel;
+                editForm.Shown += (s, ev) =>
+                {
+                    nudQty.Focus();
+                    nudQty.Select(0, nudQty.Text.Length);
+                };
+
+                if (editForm.ShowDialog(this) == DialogResult.OK)
+                {
+                    return (int)nudQty.Value;
+                }
+                return null;
+            }
         }
 
         private void cmbSupplier_DropDown(object sender, EventArgs e)
