@@ -7,8 +7,9 @@ namespace test1
 {
     public partial class FormInstallations : Form
     {
-        // cian pc private string connectionString = @"Server=.\SQLEXPRESS;Database=RAC_DB;Integrated Security=True;TrustServerCertificate=True;";
-        public static string connectionString = @"Server=localhost\SQLEXPRESS01;Database=RAC_DB;Integrated Security=True;TrustServerCertificate=True;";
+        //cian pc
+            private string connectionString = @"Server=.\SQLEXPRESS;Database=RAC_DB;Integrated Security=True;TrustServerCertificate=True;";
+        //public static string connectionString = @"Server=localhost\SQLEXPRESS01;Database=RAC_DB;Integrated Security=True;TrustServerCertificate=True;";
 
         public FormInstallations()
         {

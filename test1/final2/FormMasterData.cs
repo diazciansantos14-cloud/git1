@@ -7,9 +7,6 @@ namespace test1
 {
     public partial class FormMasterData : Form
     {
-        // cian pc private string connectionString = @"Server=.\SQLEXPRESS;Database=RAC_DB;Integrated Security=True;TrustServerCertificate=True;";
-        public static string connectionString = @"Server=localhost\SQLEXPRESS01;Database=RAC_DB;Integrated Security=True;TrustServerCertificate=True;";
-
         private int selectedSupplierBrandId = 0;
         private int selectedCatalogId = 0;
 
@@ -20,6 +17,14 @@ namespace test1
 
         private void FormMasterData_Load(object sender, EventArgs e)
         {
+            try
+            {
+                DatabaseHelper.EnsureSupplierBrandsTable();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error initializing supplier brands table: " + ex.Message, "Database Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
             LoadSuppliers();
             LoadBrandSuppliersDropdown();
             LoadBrandNamesDropdown();
@@ -262,7 +267,7 @@ namespace test1
         {
             try
             {
-                using (SqlConnection conn = new SqlConnection(connectionString))
+                using (SqlConnection conn = DatabaseHelper.GetConnection())
                 {
                     conn.Open();
                     SqlDataAdapter da = new SqlDataAdapter("SELECT TypeID, TypeName FROM UnitTypes ORDER BY TypeName", conn);
@@ -288,7 +293,7 @@ namespace test1
 
             try
             {
-                using (SqlConnection conn = new SqlConnection(connectionString))
+                using (SqlConnection conn = DatabaseHelper.GetConnection())
                 {
                     conn.Open();
                     string query = "INSERT INTO UnitTypes (TypeName) VALUES (@Name)";
@@ -314,7 +319,7 @@ namespace test1
         {
             try
             {
-                using (SqlConnection conn = new SqlConnection(connectionString))
+                using (SqlConnection conn = DatabaseHelper.GetConnection())
                 {
                     conn.Open();
                     SqlDataAdapter da = new SqlDataAdapter("SELECT HPID, HPRating FROM HorsepowerOptions ORDER BY HPID", conn);
@@ -340,7 +345,7 @@ namespace test1
 
             try
             {
-                using (SqlConnection conn = new SqlConnection(connectionString))
+                using (SqlConnection conn = DatabaseHelper.GetConnection())
                 {
                     conn.Open();
                     string query = "INSERT INTO HorsepowerOptions (HPRating) VALUES (@Rating)";

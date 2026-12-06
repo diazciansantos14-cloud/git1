@@ -23,11 +23,21 @@ namespace test1
             string sheetName,
             Func<DataGridViewColumn, DataGridViewCell, bool> highlightRedPredicate = null)
         {
-            if (grid.Rows.Count == 0)
+            var allRows = new List<DataGridViewRow>();
+            foreach (DataGridViewRow row in grid.Rows)
+            {
+                if (!row.IsNewRow) allRows.Add(row);
+            }
+
+            if (allRows.Count == 0)
             {
                 MessageBox.Show("There is no data to export.", "Export to Excel", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
+
+            List<DataGridViewRow> rowsToExport = PromptExportRows(owner, grid, allRows, sheetName);
+            if (rowsToExport == null || rowsToExport.Count == 0)
+                return;
 
             using (SaveFileDialog sfd = new SaveFileDialog())
             {
@@ -42,14 +52,14 @@ namespace test1
                 {
                     if (Path.GetExtension(sfd.FileName).Equals(".csv", StringComparison.OrdinalIgnoreCase))
                     {
-                        ExportGridToCsv(grid, sfd.FileName);
+                        ExportGridToCsv(grid, rowsToExport, sfd.FileName);
                     }
                     else
                     {
-                        ExportGridToXlsx(grid, sfd.FileName, sheetName, highlightRedPredicate);
+                        ExportGridToXlsx(grid, rowsToExport, sfd.FileName, sheetName, highlightRedPredicate);
                     }
 
-                    if (MessageBox.Show("Export completed successfully!\n\nDo you want to open the file now?", "Export to Excel",
+                    if (MessageBox.Show($"Exported {rowsToExport.Count} row(s) successfully!\n\nDo you want to open the file now?", "Export to Excel",
                         MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
                     {
                         Process.Start(new ProcessStartInfo(sfd.FileName) { UseShellExecute = true });
@@ -59,6 +69,320 @@ namespace test1
                 {
                     MessageBox.Show("Failed to export file: " + ex.Message, "Export Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
+            }
+        }
+
+        private sealed class DateColumnInfo
+        {
+            public DataGridViewColumn Column { get; set; }
+            public DateTime MinDate { get; set; }
+            public DateTime MaxDate { get; set; }
+            public override string ToString() => Column.HeaderText;
+        }
+
+        private static List<DateColumnInfo> FindDateColumns(DataGridView grid, List<DataGridViewRow> rows)
+        {
+            var result = new List<DateColumnInfo>();
+            foreach (DataGridViewColumn col in GetVisibleColumns(grid))
+            {
+                DateTime? minDate = null;
+                DateTime? maxDate = null;
+
+                foreach (DataGridViewRow row in rows)
+                {
+                    object val = row.Cells[col.Index].Value;
+                    if (val is DateTime dt)
+                    {
+                        DateTime d = dt.Date;
+                        if (!minDate.HasValue || d < minDate.Value) minDate = d;
+                        if (!maxDate.HasValue || d > maxDate.Value) maxDate = d;
+                    }
+                }
+
+                if (minDate.HasValue && maxDate.HasValue)
+                {
+                    result.Add(new DateColumnInfo
+                    {
+                        Column = col,
+                        MinDate = minDate.Value,
+                        MaxDate = maxDate.Value
+                    });
+                }
+            }
+            return result;
+        }
+
+        private static List<DataGridViewRow> PromptExportRows(
+            Form owner,
+            DataGridView grid,
+            List<DataGridViewRow> allRows,
+            string sheetName)
+        {
+            List<DateColumnInfo> dateColumns = FindDateColumns(grid, allRows);
+            bool hasDates = dateColumns.Count > 0;
+
+            using (Form dlg = new Form())
+            {
+                dlg.Text = $"Export Range - {sheetName}";
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.ClientSize = new System.Drawing.Size(440, hasDates ? 245 : 175);
+
+                Label lblTitle = new Label
+                {
+                    Left = 16,
+                    Top = 14,
+                    Width = 408,
+                    Height = 20,
+                    Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold),
+                    Text = $"Choose data to export ({allRows.Count} total row(s))"
+                };
+
+                RadioButton rdoAll = new RadioButton
+                {
+                    Left = 18,
+                    Top = 44,
+                    Width = 380,
+                    Checked = true,
+                    Text = $"Export all data ({allRows.Count} row(s))"
+                };
+
+                RadioButton rdoRowRange = new RadioButton
+                {
+                    Left = 18,
+                    Top = 76,
+                    Width = 105,
+                    Text = "Row range:"
+                };
+
+                Label lblRowFrom = new Label { Left = 128, Top = 79, Width = 40, Text = "From:" };
+                NumericUpDown nudRowFrom = new NumericUpDown
+                {
+                    Left = 170,
+                    Top = 76,
+                    Width = 80,
+                    Minimum = 1,
+                    Maximum = allRows.Count,
+                    Value = 1,
+                    Enabled = false
+                };
+
+                Label lblRowTo = new Label { Left = 264, Top = 79, Width = 28, Text = "To:" };
+                NumericUpDown nudRowTo = new NumericUpDown
+                {
+                    Left = 294,
+                    Top = 76,
+                    Width = 80,
+                    Minimum = 1,
+                    Maximum = allRows.Count,
+                    Value = allRows.Count,
+                    Enabled = false
+                };
+
+                RadioButton rdoDateRange = null;
+                ComboBox cmbDateCol = null;
+                DateTimePicker dtpFrom = null;
+                DateTimePicker dtpTo = null;
+
+                if (hasDates)
+                {
+                    rdoDateRange = new RadioButton
+                    {
+                        Left = 18,
+                        Top = 112,
+                        Width = 105,
+                        Text = "Date range:"
+                    };
+
+                    cmbDateCol = new ComboBox
+                    {
+                        Left = 128,
+                        Top = 110,
+                        Width = 246,
+                        DropDownStyle = ComboBoxStyle.DropDownList,
+                        Enabled = false
+                    };
+                    foreach (var dc in dateColumns)
+                        cmbDateCol.Items.Add(dc);
+                    cmbDateCol.SelectedIndex = 0;
+
+                    Label lblDateFrom = new Label { Left = 128, Top = 146, Width = 40, Text = "From:" };
+                    dtpFrom = new DateTimePicker
+                    {
+                        Left = 170,
+                        Top = 142,
+                        Width = 105,
+                        Format = DateTimePickerFormat.Short,
+                        Value = dateColumns[0].MinDate,
+                        Enabled = false
+                    };
+
+                    Label lblDateTo = new Label { Left = 282, Top = 146, Width = 28, Text = "To:" };
+                    dtpTo = new DateTimePicker
+                    {
+                        Left = 312,
+                        Top = 142,
+                        Width = 105,
+                        Format = DateTimePickerFormat.Short,
+                        Value = dateColumns[0].MaxDate,
+                        Enabled = false
+                    };
+
+                    dlg.Controls.Add(rdoDateRange);
+                    dlg.Controls.Add(cmbDateCol);
+                    dlg.Controls.Add(lblDateFrom);
+                    dlg.Controls.Add(dtpFrom);
+                    dlg.Controls.Add(lblDateTo);
+                    dlg.Controls.Add(dtpTo);
+                }
+
+                int bottomTop = hasDates ? 190 : 122;
+
+                Label lblCount = new Label
+                {
+                    Left = 18,
+                    Top = bottomTop + 6,
+                    Width = 200,
+                    Height = 20,
+                    Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold)
+                };
+
+                Button btnExport = new Button
+                {
+                    Text = "Export...",
+                    Width = 100,
+                    Height = 30,
+                    Top = bottomTop,
+                    Left = 224
+                };
+
+                Button btnCancel = new Button
+                {
+                    Text = "Cancel",
+                    Width = 90,
+                    Height = 30,
+                    Top = bottomTop,
+                    Left = 334,
+                    DialogResult = DialogResult.Cancel
+                };
+
+                Func<List<DataGridViewRow>> computeSelection = () =>
+                {
+                    if (rdoAll.Checked)
+                        return new List<DataGridViewRow>(allRows);
+
+                    if (rdoRowRange.Checked)
+                    {
+                        int start = (int)nudRowFrom.Value;
+                        int end = (int)nudRowTo.Value;
+                        if (start > end) return new List<DataGridViewRow>();
+                        return allRows.GetRange(start - 1, end - start + 1);
+                    }
+
+                    if (rdoDateRange != null && rdoDateRange.Checked && cmbDateCol.SelectedItem is DateColumnInfo selectedCol)
+                    {
+                        DateTime fromDate = dtpFrom.Value.Date;
+                        DateTime toDate = dtpTo.Value.Date;
+                        if (fromDate > toDate) return new List<DataGridViewRow>();
+
+                        var filtered = new List<DataGridViewRow>();
+                        int colIdx = selectedCol.Column.Index;
+                        foreach (DataGridViewRow row in allRows)
+                        {
+                            if (row.Cells[colIdx].Value is DateTime dt)
+                            {
+                                DateTime d = dt.Date;
+                                if (d >= fromDate && d <= toDate)
+                                    filtered.Add(row);
+                            }
+                        }
+                        return filtered;
+                    }
+
+                    return new List<DataGridViewRow>();
+                };
+
+                Action refreshUi = () =>
+                {
+                    nudRowFrom.Enabled = rdoRowRange.Checked;
+                    nudRowTo.Enabled = rdoRowRange.Checked;
+                    if (hasDates)
+                    {
+                        bool dateOn = rdoDateRange.Checked;
+                        cmbDateCol.Enabled = dateOn;
+                        dtpFrom.Enabled = dateOn;
+                        dtpTo.Enabled = dateOn;
+                    }
+
+                    int count = computeSelection().Count;
+                    lblCount.ForeColor = count > 0 ? System.Drawing.Color.FromArgb(28, 61, 115) : System.Drawing.Color.Firebrick;
+                    lblCount.Text = $"Rows to export: {count}";
+                };
+
+                rdoAll.CheckedChanged += (s, e) => refreshUi();
+                rdoRowRange.CheckedChanged += (s, e) => refreshUi();
+                nudRowFrom.ValueChanged += (s, e) => refreshUi();
+                nudRowTo.ValueChanged += (s, e) => refreshUi();
+
+                if (hasDates)
+                {
+                    rdoDateRange.CheckedChanged += (s, e) => refreshUi();
+                    cmbDateCol.SelectedIndexChanged += (s, e) =>
+                    {
+                        if (cmbDateCol.SelectedItem is DateColumnInfo dc)
+                        {
+                            dtpFrom.Value = dc.MinDate;
+                            dtpTo.Value = dc.MaxDate;
+                        }
+                        refreshUi();
+                    };
+                    dtpFrom.ValueChanged += (s, e) => refreshUi();
+                    dtpTo.ValueChanged += (s, e) => refreshUi();
+                }
+
+                List<DataGridViewRow> chosenRows = null;
+                btnExport.Click += (s, e) =>
+                {
+                    if (rdoRowRange.Checked && nudRowFrom.Value > nudRowTo.Value)
+                    {
+                        MessageBox.Show("Start row cannot be greater than end row.", "Invalid Range", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    if (rdoDateRange != null && rdoDateRange.Checked && dtpFrom.Value.Date > dtpTo.Value.Date)
+                    {
+                        MessageBox.Show("Start date cannot be later than end date.", "Invalid Range", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    chosenRows = computeSelection();
+                    if (chosenRows.Count == 0)
+                    {
+                        MessageBox.Show("No rows match the selected range.", "Empty Range", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    dlg.DialogResult = DialogResult.OK;
+                    dlg.Close();
+                };
+
+                dlg.Controls.Add(lblTitle);
+                dlg.Controls.Add(rdoAll);
+                dlg.Controls.Add(rdoRowRange);
+                dlg.Controls.Add(lblRowFrom);
+                dlg.Controls.Add(nudRowFrom);
+                dlg.Controls.Add(lblRowTo);
+                dlg.Controls.Add(nudRowTo);
+                dlg.Controls.Add(lblCount);
+                dlg.Controls.Add(btnExport);
+                dlg.Controls.Add(btnCancel);
+                dlg.AcceptButton = btnExport;
+                dlg.CancelButton = btnCancel;
+
+                refreshUi();
+
+                return dlg.ShowDialog(owner) == DialogResult.OK ? chosenRows : null;
             }
         }
 
@@ -73,7 +397,7 @@ namespace test1
             return cols;
         }
 
-        private static void ExportGridToCsv(DataGridView grid, string filePath)
+        private static void ExportGridToCsv(DataGridView grid, List<DataGridViewRow> rowsToExport, string filePath)
         {
             var cols = GetVisibleColumns(grid);
             var sb = new StringBuilder();
@@ -85,7 +409,7 @@ namespace test1
             }
             sb.AppendLine();
 
-            foreach (DataGridViewRow row in grid.Rows)
+            foreach (DataGridViewRow row in rowsToExport)
             {
                 if (row.IsNewRow) continue;
                 for (int i = 0; i < cols.Count; i++)
@@ -110,6 +434,7 @@ namespace test1
 
         private static void ExportGridToXlsx(
             DataGridView grid,
+            List<DataGridViewRow> rowsToExport,
             string filePath,
             string sheetName,
             Func<DataGridViewColumn, DataGridViewCell, bool> highlightRedPredicate)
@@ -134,7 +459,7 @@ namespace test1
             rowsSb.Append("</row>");
 
             int excelRow = 2;
-            foreach (DataGridViewRow row in grid.Rows)
+            foreach (DataGridViewRow row in rowsToExport)
             {
                 if (row.IsNewRow) continue;
                 rowsSb.Append($"<row r=\"{excelRow}\">");
